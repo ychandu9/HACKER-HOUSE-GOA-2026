@@ -1,0 +1,74 @@
+/* Premium visual styling and micro-animations for FrameInGoa Badge Maker */
+
+.btn-transition {
+  transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.btn-primary:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 24px rgba(255, 216, 77, 0.35);
+  filter: brightness(1.05);
+}
+
+.btn-share:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 24px rgba(255, 79, 184, 0.3);
+  filter: brightness(1.05);
+}
+
+.card-container {
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.4), 0 0 40px rgba(255, 216, 77, 0.04);
+  transition: border-color 0.3s ease, box-shadow 0.3s ease;
+}
+
+.card-container:hover {
+  border-color: rgba(255, 216, 77, 0.35) !important;
+  box-shadow: 0 32px 80px rgba(0, 0, 0, 0.5), 0 0 50px rgba(255, 216, 77, 0.08);
+}
+
+/* Custom range slider styling */
+input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  background: rgba(255, 79, 184, 0.15);
+  height: 6px;
+  border-radius: 3px;
+  outline: none;
+}
+
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #FF4FB8;
+  cursor: pointer;
+  box-shadow: 0 0 10px rgba(255, 79, 184, 0.5);
+  transition: transform 0.1s ease;
+}
+
+input[type="range"]::-webkit-slider-thumb:hover {
+  transform: scale(1.25);
+}
+
+/* Custom interactive input classes */
+.input-name {
+  transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.input-name:focus {
+  border-color: #FF4FB8 !important;
+  box-shadow: 0 0 15px rgba(255, 79, 184, 0.25);
+  background: rgba(255, 255, 255, 0.05) !important;
+}
+
+.role-pill-btn {
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.role-pill-btn:hover:not(.active) {
+  border-color: rgba(255, 216, 77, 0.4) !important;
+  background: rgba(255, 255, 255, 0.06) !important;
+  color: #FFF !important;
+}

@@ -2,6 +2,7 @@ import { removeBackground } from "@imgly/background-removal";
 import QRCode from "qrcode";
 import React, { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import { Upload, Download, Shuffle, ZoomIn, Move, Sparkles, ImageOff, Check } from "lucide-react";
+import "./src/App.css";
 
 /* ---------------------------------------------------------------------------
    FrameInGoa — Builder ID Card
@@ -36,9 +37,9 @@ const SHARE_API_BASE = window.location.origin; // same-origin share backend when
 
 const CANVAS_W = 1080;
 const CANVAS_H = 1350;
-const FRAME = 700; // square photo box, canvas space
+const FRAME = 680; // square photo box, canvas space
 const FRAME_X = (CANVAS_W - FRAME) / 2;
-const FRAME_Y = 230;
+const FRAME_Y = 240;
 
 const ROLE_OPTIONS = [
   "Frontend", "Backend", "Full-Stack", "AI/ML", "Design",
@@ -85,6 +86,78 @@ function wrapText(ctx, text, maxWidth) {
   }
   if (line) lines.push(line);
   return lines;
+}
+
+function cleanCutoutEdges(img) {
+  const canvas = document.createElement("canvas");
+  canvas.width = img.naturalWidth;
+  canvas.height = img.naturalHeight;
+  const ctx = canvas.getContext("2d");
+  ctx.drawImage(img, 0, 0);
+
+  try {
+    const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const data = imgData.data;
+
+    // Alpha thresholding: remove faint stray pixels (noise) and sharpen edges
+    for (let i = 0; i < data.length; i += 4) {
+      const alpha = data[i + 3];
+      if (alpha < 45) {
+        data[i + 3] = 0; // complete transparency for faint noise
+      } else if (alpha < 240) {
+        // slightly boost mid-alpha edge pixels to make boundaries cleaner
+        data[i + 3] = Math.min(255, alpha * 1.15);
+      }
+    }
+
+    ctx.putImageData(imgData, 0, 0);
+  } catch (e) {
+    console.error("Failed to post-process cutout edges:", e);
+    // fallback: draw original image
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0);
+  }
+
+  return canvas;
+}
+
+
+function drawPalmShadow(ctx, x, y, angle, scale) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  ctx.scale(scale, scale);
+
+  ctx.fillStyle = "rgba(4, 25, 20, 0.12)"; // extremely soft shadow silhouette
+
+  // Main stem
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.quadraticCurveTo(150, -50, 300, -80);
+  ctx.quadraticCurveTo(150, -40, 0, 4);
+  ctx.fill();
+
+  // Draw fronds along the stem
+  for (let i = 20; i < 280; i += 18) {
+    const pct = i / 280;
+    const frondL = 90 * (1 - pct * 0.6);
+
+    // Left frond
+    ctx.beginPath();
+    ctx.moveTo(i, -20 - pct * 20);
+    ctx.quadraticCurveTo(i - 10, -20 - frondL, i - frondL * 0.7, -40 - frondL);
+    ctx.quadraticCurveTo(i + 10, -20 - frondL * 0.5, i + 5, -20 - pct * 20);
+    ctx.fill();
+
+    // Right frond
+    ctx.beginPath();
+    ctx.moveTo(i, -20 - pct * 20);
+    ctx.quadraticCurveTo(i + 15, -20 + frondL, i + frondL * 0.7, -10 + frondL);
+    ctx.quadraticCurveTo(i - 5, -20 + frondL * 0.5, i + 5, -20 - pct * 20);
+    ctx.fill();
+  }
+
+  ctx.restore();
 }
 
 
@@ -245,6 +318,7 @@ export default function App() {
   const fileInputRef = useRef(null);
   const dragState = useRef(null);
   const cardWrapRef = useRef(null);
+  const bgRemovalProcessingRef = useRef(false); // Concurrency guard for background removal sessions
 
   const [photoLoaded, setPhotoLoaded] = useState(false);
   const [photoError, setPhotoError] = useState("");
@@ -292,7 +366,7 @@ export default function App() {
       document.fonts.load('700 24px "JetBrains Mono"'),
       document.fonts.load('600 24px "Inter"'),
     ])
-      .catch(() => {})
+      .catch(() => { })
       .finally(() => {
         if (!cancelled) setFontsReady(true);
       });
@@ -380,6 +454,30 @@ export default function App() {
     ctx.fillStyle = glow;
     ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
 
+    // --- back lanyard strap ---
+    ctx.save();
+    const strapW = 44;
+    const strapGrad = ctx.createLinearGradient(540 - strapW / 2, 0, 540 + strapW / 2, 0);
+    strapGrad.addColorStop(0, "#D3543A"); // darker coral edge
+    strapGrad.addColorStop(0.3, "#FF6B4A"); // main coral
+    strapGrad.addColorStop(0.7, "#FF6B4A");
+    strapGrad.addColorStop(1, "#B23B25"); // dark shadow edge
+
+    ctx.fillStyle = strapGrad;
+    ctx.fillRect(540 - strapW / 2, 0, strapW, 176); // shifted down to 176
+
+    // Stitching on strap
+    ctx.strokeStyle = "rgba(255,216,77,0.3)";
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([4, 6]);
+    ctx.beginPath();
+    ctx.moveTo(540 - strapW / 2 + 4, 0);
+    ctx.lineTo(540 - strapW / 2 + 4, 176); // shifted down to 176
+    ctx.moveTo(540 + strapW / 2 - 4, 0);
+    ctx.lineTo(540 + strapW / 2 - 4, 176); // shifted down to 176
+    ctx.stroke();
+    ctx.restore();
+
     // wave lines top
     ctx.strokeStyle = "rgba(57,181,110,0.38)";
     ctx.lineWidth = 2.5;
@@ -443,52 +541,77 @@ export default function App() {
     ctx.arc(CANVAS_W / 2, 150 + 6, 24, 0, Math.PI * 2);
     ctx.stroke();
 
+    // Draw header texts programmatically (since the new blank frame doesn't include them)
+    ctx.save();
+    ctx.font = '700 13px "JetBrains Mono", monospace'; // smaller font size to prevent crowdedness near the photo edge
+    ctx.fillStyle = "#FFD84D"; // bright glowing gold
+    ctx.textBaseline = "middle";
+
+    // Text glow shadow
+    ctx.shadowColor = "rgba(255, 216, 77, 0.45)";
+    ctx.shadowBlur = 6;
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = 1;
+
+    ctx.textAlign = "left";
+    ctx.fillText("HACKER HOUSE GOA", 200, 189 + 13); // shifted upwards to clear the photo frame top border
+
+    ctx.textAlign = "right";
+    ctx.fillText("HH GOA 2026", 880, 189 + 13); // shifted upwards to clear the photo frame top border
+    ctx.restore();
+
     // Team name — centered below the HH Goa header.
     ctx.save();
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
 
-    // SPARC BOYS — premium glass team badge
-    const teamX = 430;
-    const teamY = 205;
-    const teamW = 220;
-    const teamH = 20;
+    // SPARC BOYS — premium white glass team badge
+    const teamW = 320; // widened from 280 to fit larger text
+    const teamH = 40;  // heightened from 34
+    const teamX = (CANVAS_W - teamW) / 2;
+    const teamY = 189;  // shifted up slightly to align vertically
 
-    // Glass background
-    roundRectPath(ctx, teamX, teamY, teamW, teamH, 10);
-    ctx.fillStyle = "rgba(5, 28, 23, 0.78)";
+    ctx.save();
+    // Glass background (translucent frosted white glass)
+    roundRectPath(ctx, teamX, teamY, teamW, teamH, 12);
+    ctx.fillStyle = "rgba(255, 255, 255, 0.14)";
     ctx.fill();
 
-    // Gold glass border
-    ctx.strokeStyle = "rgba(255, 216, 77, 0.42)";
-    ctx.lineWidth = 1.5;
+    // White glass border
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.35)";
+    ctx.lineWidth = 2;
     ctx.stroke();
 
     // Inner glass highlight
     roundRectPath(
       ctx,
-      teamX + 1.5,
-      teamY + 1.5,
-      teamW - 3,
-      teamH - 3,
-      8
+      teamX + 2,
+      teamY + 2,
+      teamW - 4,
+      teamH - 4,
+      10
     );
-
-    ctx.strokeStyle = "rgba(255,255,255,0.08)";
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.08)";
     ctx.lineWidth = 1;
     ctx.stroke();
 
-    // Team name
-    ctx.font = '700 11px "JetBrains Mono", monospace';
+    // Team name text
+    ctx.font = '700 20px "JetBrains Mono", monospace'; // increased from 16px to 20px
     ctx.fillStyle = "#FFD84D";
+
+    // Add text shadow for maximum contrast
+    ctx.shadowColor = "rgba(0, 0, 0, 0.35)";
+    ctx.shadowBlur = 4;
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = 1;
+
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillText(
       "SPARC BOYS",
       CANVAS_W / 2,
-      teamY + teamH / 2
+      teamY + teamH / 2 + 1
     );
-
     ctx.restore();
 
     // photo frame
@@ -544,6 +667,13 @@ export default function App() {
       const cx = px + FRAME / 2 + px_;
       const cy = py + FRAME / 2 + py_;
 
+      ctx.save();
+      // Add a subtle golden aura glow behind the person to make them pop and hide any edge artifacts
+      ctx.shadowColor = "rgba(255, 216, 77, 0.35)";
+      ctx.shadowBlur = 16;
+      ctx.shadowOffsetX = 0;
+      ctx.shadowOffsetY = 0;
+
       ctx.drawImage(
         cutout,
         cx - dispW / 2,
@@ -551,6 +681,7 @@ export default function App() {
         dispW,
         dispH
       );
+      ctx.restore();
     } else {
       ctx.fillStyle = "rgba(5,18,15,0.48)";
       ctx.font = '600 26px "Inter", sans-serif';
@@ -630,69 +761,40 @@ export default function App() {
       ctx.fill();
     });
 
-    // name
-    let ny = py + FRAME + 78;
-    ctx.fillStyle = "#F7EFD7";
-    ctx.textAlign = "center";
-    ctx.font = '800 60px "Space Grotesk", sans-serif';
-    const displayName = (name || "Your Name").toUpperCase();
-    ctx.fillText(displayName, CANVAS_W / 2, ny, 800);
-
-    // role pills
-    ny += 62;
-
-    // Dedicated dark backing keeps roles readable over the Goa beach artwork.
+    // palm shadows (inside the card clip)
     ctx.save();
-    roundRectPath(ctx, 250, ny - 14, 580, 70, 28);
-    ctx.fillStyle = "rgba(5, 28, 23, 0.88)";
-    ctx.fill();
-    ctx.strokeStyle = "rgba(255,216,77,0.30)";
-    ctx.lineWidth = 2;
-    ctx.stroke();
+    roundRectPath(ctx, 90, 150, 900, 1070, 40);
+    ctx.clip();
+
+    // Top-left shadow
+    drawPalmShadow(ctx, 100, 180, 0.4, 1.4);
+    // Bottom-right shadow
+    drawPalmShadow(ctx, 800, 1050, -2.4, 1.2);
+    // Extra top-right shadow
+    drawPalmShadow(ctx, 900, 250, 2.8, 1.1);
+
     ctx.restore();
 
-    const activeRoles = roles.length ? roles : ["Builder"];
-    ctx.font = '700 22px "JetBrains Mono", monospace';
-    const gap = 14;
-    const paddingX = 22;
-    const pillH = 42;
-    const widths = activeRoles.map((r) => ctx.measureText(r.toUpperCase()).width + paddingX * 2);
-    const totalW = widths.reduce((a, b) => a + b, 0) + gap * (widths.length - 1);
-    let sx = CANVAS_W / 2 - totalW / 2;
-    activeRoles.forEach((r, i) => {
-      const w = widths[i];
-      roundRectPath(ctx, sx, ny, w, pillH, pillH / 2);
-      ctx.fillStyle = i % 3 === 0 ? "#39B56E" : i % 3 === 1 ? "#FF4FB8" : "#FFD84D";
-      ctx.fill();
-      ctx.fillStyle = i % 3 === 2 ? "#081B16" : "#FFF7EC";
-      ctx.textAlign = "center";
-      ctx.fillText(r.toUpperCase(), sx + w / 2, ny + pillH / 2 + 1);
-      sx += w + gap;
-    });
 
-    // divider
-    ny += pillH + 30;
-    ctx.strokeStyle = "rgba(255,216,77,0.22)";
-    ctx.setLineDash([2, 10]);
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(160, ny);
-    ctx.lineTo(CANVAS_W - 160, ny);
-    ctx.stroke();
-    ctx.setLineDash([]);
 
-    // title
-    const titleTop = ny - 5;
-    const titleMaxWidth = 720;
-    const minTitleFontSize = 20;
-    const maxTitleBlockHeight = 64;
-    let titleFontSize = 30;
+    // --- Single Unified Details Box ---
+    const boxY = 924;
+    const boxW = 580;
+    const boxX = CANVAS_W / 2 - boxW / 2;
+
+    // --- Calculate title text parameters first to get dynamic box height ---
+    const titleMaxWidth = 540;
+    const minTitleFontSize = 18;
+    const maxTitleBlockHeight = 56;
+    let titleFontSize = 24;
     let titleLines = [title];
-    let titleLineHeight = 36;
+    let titleLineHeight = 30;
+
+    ctx.save();
     for (let size = titleFontSize; size >= minTitleFontSize; size -= 1) {
       ctx.font = `italic 700 ${size}px "Space Grotesk", sans-serif`;
       const wrapped = wrapText(ctx, title, titleMaxWidth);
-      const lineHeight = Math.round(size * 1.16);
+      const lineHeight = Math.round(size * 1.18);
       const height = wrapped.length * lineHeight;
       const widestLine = wrapped.reduce((max, line) => Math.max(max, ctx.measureText(line).width), 0);
       if (widestLine <= titleMaxWidth && height <= maxTitleBlockHeight) {
@@ -707,86 +809,108 @@ export default function App() {
         titleLineHeight = lineHeight;
       }
     }
-    const titleBottom = titleTop + titleLines.length * titleLineHeight;
-    const fy = Math.min(1174, Math.max(1160, titleBottom + 16));
-
-    // Glass panel behind builder title
-    const titlePanelX = 220;
-    // Compact glass panel — only behind the Builder Title.
-    const titlePanelY = titleTop - 24;
-    const titlePanelW = 620;
-    const titlePanelH = titleLines.length > 1 ? 78 : 54;
-
-    ctx.save();
-
-    roundRectPath(
-      ctx,
-      titlePanelX,
-      titlePanelY,
-      titlePanelW,
-      titlePanelH,
-      24
-    );
-
-    // translucent dark glass
-    ctx.fillStyle = "rgba(5, 28, 23, 0.78)";
-    ctx.fill();
-
-    // gold glass border
-    ctx.strokeStyle = "rgba(255, 216, 77, 0.30)";
-    ctx.lineWidth = 2;
-    ctx.stroke();
-
-    // subtle glass highlight
-    roundRectPath(
-      ctx,
-      titlePanelX + 2,
-      titlePanelY + 2,
-      titlePanelW - 4,
-      titlePanelH - 4,
-      22
-    );
-
-    ctx.strokeStyle = "rgba(255,255,255,0.07)";
-    ctx.lineWidth = 1;
-    ctx.stroke();
-
     ctx.restore();
 
-    // Builder title — bright Hacker House gold
+    const boxH = titleLines.length > 1 ? 218 : 204;
+
     ctx.save();
+    // Warm light cream fill for the single unified container
+    roundRectPath(ctx, boxX, boxY, boxW, boxH, 16);
+    ctx.fillStyle = "#FAF6EB";
+    ctx.fill();
+    
+    // Soft translucent dark-green border
+    ctx.strokeStyle = "rgba(14, 59, 48, 0.25)";
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.restore();
 
-    ctx.fillStyle = "#FFD84D";
+    // --- Section 1: Name ---
+    const ny = 960; // Shifted to match unified container alignment
+    ctx.save();
+    ctx.fillStyle = "#0E3B30";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.font = '800 38px "Space Grotesk", sans-serif'; // increased to 38px for a bold and prominent name badge
+    const displayName = (name || "Your Name").toUpperCase();
+    ctx.fillText(displayName, CANVAS_W / 2, ny);
+    ctx.restore();
 
-    // Strong gold glow for readability over the beach artwork
-    ctx.shadowColor = "rgba(255, 216, 77, 0.55)";
-    ctx.shadowBlur = 8;
-    ctx.shadowOffsetX = 0;
-    ctx.shadowOffsetY = 2;
+    // --- Section 2: Stack (Roles) ---
+    const ry = 1022; // Shifted to match unified container alignment
+    ctx.save();
+    ctx.textBaseline = "middle";
+    const activeRoles = roles.length ? roles : ["Builder"];
+    ctx.font = '800 20px "JetBrains Mono", monospace'; // increased from 16px to 20px for better legibility
+    
+    // Measure width of each role
+    const widths = activeRoles.map((r) => ctx.measureText(r.toUpperCase()).width);
+    
+    // Measure the slash separator " / " (spaced)
+    const sepText = "  /  "; // extra spacing for maximum separation
+    const sepW = ctx.measureText(sepText).width;
+    
+    const totalW = widths.reduce((a, b) => a + b, 0) + sepW * (widths.length - 1);
+    let sx = CANVAS_W / 2 - totalW / 2;
+    
+    activeRoles.forEach((r, i) => {
+      const w = widths[i];
+      // Apply beautiful distinct colors directly to the font: Green, Pink, Gold/Orange
+      ctx.fillStyle = i % 3 === 0 ? "#1C8845" : i % 3 === 1 ? "#FF4FB8" : "#D4A508";
+      ctx.font = '800 20px "JetBrains Mono", monospace'; // increased from 16px to 20px
+      ctx.textAlign = "left";
+      ctx.fillText(r.toUpperCase(), sx, ry + 1);
 
-    ctx.font = `italic 800 ${titleFontSize}px "Space Grotesk", sans-serif`;
+      // Draw the slash separator
+      if (i < activeRoles.length - 1) {
+        ctx.fillStyle = "rgba(14, 59, 48, 0.4)"; // soft dark green slash
+        ctx.font = '700 20px "JetBrains Mono", monospace'; // increased from 16px to 20px
+        ctx.textAlign = "left";
+        ctx.fillText(sepText, sx + w, ry + 1);
+      }
+
+      sx += w + sepW;
+    });
+    ctx.restore();
+
+    // --- Section 3: Builder Title ---
+    const ty = titleLines.length > 1 ? 1098 : 1090; // Shifted to match unified container alignment
+    ctx.save();
+    // Pink Button (Task Details style)
+    const btnW = 440;
+    const btnH = titleLines.length > 1 ? 48 : 34;
+    const btnX = CANVAS_W / 2 - btnW / 2;
+    const btnY = ty - btnH / 2;
+
+    roundRectPath(ctx, btnX, btnY, btnW, btnH, btnH / 2);
+    ctx.fillStyle = "#FF4FB8";
+    ctx.fill();
+
+    // Title text inside pink button
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = "#FFFFFF";
+    ctx.font = `italic 800 ${Math.min(titleFontSize, 20)}px "Space Grotesk", sans-serif`;
     ctx.textAlign = "center";
 
+    const startY = ty - ((titleLines.length - 1) * titleLineHeight) / 2;
     titleLines.forEach((line, i) => {
       ctx.fillText(
-        line,
+        line.toUpperCase(),
         CANVAS_W / 2,
-        titleTop + i * titleLineHeight
+        startY + i * titleLineHeight
       );
     });
-
     ctx.restore();
 
     // QR code — placed in the lower-right Goa beach area.
-    // It is rendered onto the main badge canvas, so it also appears in downloads.
     if (qrRef.current) {
       ctx.save();
 
       const qrSize = 82;
       const qrX = CANVAS_W - 240;
-      const qrY = 1035;
+      const qrY = 1055; // Shifted down to align with the bottom details box container
 
-      // Cream backing keeps the QR readable over the beach artwork.
+      // Cream backing keeps the QR readable.
       roundRectPath(ctx, qrX - 10, qrY - 10, qrSize + 20, qrSize + 20, 10);
       ctx.fillStyle = "#F3E8D2";
       ctx.fill();
@@ -802,39 +926,34 @@ export default function App() {
       ctx.restore();
     }
 
-    // Footer — plain artwork, no glass panel.
-    const footerX = 180;
-    const footerY = fy - 24;
-    const footerW = 720;
-    const footerH = 48;
+    // Footer / Barcode — Draw highlighted texts on top of template's dull black text.
+    const titlePanelBottom = boxY + boxH;
+    const fy = Math.min(1165, Math.max(1142, titlePanelBottom + 18));
 
+    ctx.save();
     ctx.font = '700 18px "JetBrains Mono", monospace';
-    ctx.fillStyle = "rgba(247,239,215,0.82)";
+    ctx.fillStyle = "#0E3B30"; // dark green text for readability on sand
     ctx.textBaseline = "middle";
 
+    // Bright yellow highlight glow behind text
+    ctx.shadowColor = "#FFD84D";
+    ctx.shadowBlur = 6;
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = 0;
+
     ctx.textAlign = "left";
-    ctx.fillText(
-      "GOA, INDIA",
-      footerX + 24,
-      footerY + footerH / 2
-    );
+    ctx.fillText("GOA, INDIA", 204, fy);
 
     ctx.textAlign = "right";
-    ctx.fillText(
-      "EST. 2026",
-      footerX + footerW - 24,
-      footerY + footerH / 2
-    );
-
-    ctx.textAlign = "center";
-    ctx.textBaseline = "alphabetic";
+    ctx.fillText("EST. 2026", 876, fy);
+    ctx.restore();
 
     // barcode
     let bx = CANVAS_W / 2 - 160;
     for (let i = 0; i < 42; i++) {
       const w = (i % 5 === 0) ? 4 : 2;
-      ctx.fillStyle = i % 6 === 0 ? "rgba(255,79,184,0.62)" : i % 5 === 0 ? "rgba(255,216,77,0.62)" : "rgba(247,239,215,0.46)";
-      ctx.fillRect(bx, fy + 16, w, 20);
+      ctx.fillStyle = i % 6 === 0 ? "#FF4FB8" : i % 5 === 0 ? "#FFD84D" : "#0E3B30";
+      ctx.fillRect(bx, fy + 14, w, 16);
       bx += w + 5;
     }
 
@@ -863,6 +982,57 @@ export default function App() {
     ctx.lineWidth = 2;
     ctx.strokeStyle = "rgba(255,216,77,0.7)";
     ctx.stroke();
+
+    // --- front lanyard clasp & buckle (foreground) ---
+    ctx.save();
+    const strapWidth = 44;
+
+    // 1) Metal clip D-ring looping through the hole
+    ctx.strokeStyle = "rgba(232, 178, 61, 0.9)"; // metallic gold
+    ctx.lineWidth = 6;
+    ctx.lineCap = "round";
+
+    ctx.beginPath();
+    ctx.arc(540, 156, 16, 0, Math.PI * 2); // Shifted D-ring center to 156 to align perfectly with the hole center
+    ctx.stroke();
+
+    // 2) Clasp body (swivel base block)
+    const claspY = 110; // Shifted from 96 to 110 to align clasp connector
+    const claspH = 30;
+    const claspW = 28;
+
+    const baseGrad = ctx.createLinearGradient(540 - claspW / 2, claspY, 540 + claspW / 2, claspY);
+    baseGrad.addColorStop(0, "#C5962B");
+    baseGrad.addColorStop(0.5, "#FFD84D");
+    baseGrad.addColorStop(1, "#C5962B");
+    ctx.fillStyle = baseGrad;
+
+    roundRectPath(ctx, 540 - claspW / 2, claspY, claspW, claspH, 4);
+    ctx.fill();
+
+    ctx.fillStyle = "#A77A1A";
+    ctx.fillRect(540 - claspW / 2 - 2, claspY + claspH - 6, claspW + 4, 4);
+
+    // 3) Front strap overlay
+    const frontStrapGrad = ctx.createLinearGradient(540 - strapWidth / 2, 0, 540 + strapWidth / 2, 0);
+    frontStrapGrad.addColorStop(0, "#FF6B4A");
+    frontStrapGrad.addColorStop(0.5, "#FF8A6F");
+    frontStrapGrad.addColorStop(1, "#D3543A");
+    ctx.fillStyle = frontStrapGrad;
+    ctx.fillRect(540 - strapWidth / 2, 0, strapWidth, claspY + 4);
+
+    // Front stitching
+    ctx.strokeStyle = "rgba(255,216,77,0.45)";
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([4, 6]);
+    ctx.beginPath();
+    ctx.moveTo(540 - strapWidth / 2 + 4, 0);
+    ctx.lineTo(540 - strapWidth / 2 + 4, claspY + 4);
+    ctx.moveTo(540 + strapWidth / 2 - 4, 0);
+    ctx.lineTo(540 + strapWidth / 2 - 4, claspY + 4);
+    ctx.stroke();
+
+    ctx.restore();
 
     setPngUrl(canvas.toDataURL("image/png"));
   }, [pan, zoom, name, roles, title, photoLoaded, geometry, badgeId]);
@@ -902,6 +1072,12 @@ export default function App() {
   // ---- photo upload + background removal ----
   const handleFile = async (file) => {
     if (!file) return;
+
+    if (bgRemovalProcessingRef.current) {
+      console.warn("Background removal session is already active. Ignoring request to avoid ONNX session mismatch.");
+      return;
+    }
+    bgRemovalProcessingRef.current = true;
 
     setPhotoError("");
     setRemovingBackground(true);
@@ -943,7 +1119,8 @@ export default function App() {
         cutoutImg.src = cutoutUrl;
       });
 
-      cutoutRef.current = cutoutImg;
+      const cleanedCanvas = cleanCutoutEdges(cutoutImg);
+      cutoutRef.current = cleanedCanvas;
 
       URL.revokeObjectURL(url);
       URL.revokeObjectURL(cutoutUrl);
@@ -962,6 +1139,7 @@ export default function App() {
           : "Couldn't remove the photo background. Try a JPG or PNG."
       );
     } finally {
+      bgRemovalProcessingRef.current = false;
       setRemovingBackground(false);
     }
   };
@@ -1199,125 +1377,123 @@ export default function App() {
             {/* upload */}
             <section
               className="rounded-[26px] border p-4 sm:p-5 transition-colors"
-            style={{
+              style={{
                 borderColor: isDragging ? UI_PINK : "rgba(255,216,77,0.16)",
                 background: `linear-gradient(180deg, ${UI_PANEL_2}, rgba(6, 29, 24, 0.72))`,
-            }}
-            onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }}
-            onDragLeave={() => setIsDragging(false)}
-            onDrop={onDrop}
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <div className="text-[11px] uppercase tracking-[0.34em]" style={{ color: UI_GOLD, fontFamily: '"JetBrains Mono", monospace' }}>
-                  1 · Your photo
-                </div>
-                <div className="mt-2 text-2xl sm:text-3xl font-black tracking-[-0.03em]" style={{ fontFamily: '"Space Grotesk", sans-serif' }}>
-                  DROP YOUR PHOTO
-                </div>
-              </div>
-              {photoLoaded && (
-                <span className="inline-flex items-center gap-1 rounded-full border px-3 py-1 text-[11px] uppercase tracking-[0.28em]" style={{ color: UI_GREEN, borderColor: "rgba(57,181,110,0.3)", background: UI_GREEN_SOFT }}>
-                  <Check size={14} /> PHOTO READY
-                </span>
-              )}
-            </div>
-            <button
-              onClick={() => fileInputRef.current?.click()}
-              className="mt-4 w-full rounded-[22px] border-2 border-dashed px-4 py-8 flex flex-col items-center gap-2 transition-transform hover:-translate-y-0.5"
-              style={{ borderColor: isDragging ? UI_GOLD : "rgba(255,216,77,0.38)", background: "rgba(255,216,77,0.06)" }}
+              }}
+              onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }}
+              onDragLeave={() => setIsDragging(false)}
+              onDrop={onDrop}
             >
-              <Upload size={22} color={UI_GOLD} />
-              <span className="text-sm font-semibold tracking-[0.24em] uppercase" style={{ color: UI_CREAM, fontFamily: '"JetBrains Mono", monospace' }}>
-                Drop your photo
-              </span>
-              <span className="text-[11px] sm:text-xs uppercase tracking-[0.3em]" style={{ color: "rgba(247,239,215,0.62)", fontFamily: '"JetBrains Mono", monospace' }}>JPG · PNG · WEBP · HEIC</span>
-            </button>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/*,.heic,.heif"
-              className="hidden"
-              onChange={(e) => handleFile(e.target.files?.[0])}
-            />
-            {photoError && (
-              <div className="mt-3 flex items-start gap-2 rounded-2xl p-3 text-xs" style={{ background: "rgba(255,79,184,0.12)", color: UI_PINK }}>
-                <ImageOff size={16} className="shrink-0 mt-0.5" />
-                {photoError}
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <div className="text-[11px] uppercase tracking-[0.34em]" style={{ color: UI_GOLD, fontFamily: '"JetBrains Mono", monospace' }}>
+                    1 · Your photo
+                  </div>
+                  <div className="mt-2 text-2xl sm:text-3xl font-black tracking-[-0.03em]" style={{ fontFamily: '"Space Grotesk", sans-serif' }}>
+                    DROP YOUR PHOTO
+                  </div>
+                </div>
+                {photoLoaded && (
+                  <span className="inline-flex items-center gap-1 rounded-full border px-3 py-1 text-[11px] uppercase tracking-[0.28em]" style={{ color: UI_GREEN, borderColor: "rgba(57,181,110,0.3)", background: UI_GREEN_SOFT }}>
+                    <Check size={14} /> PHOTO READY
+                  </span>
+                )}
               </div>
-            )}
-            {photoLoaded && (
-              <div className="mt-4 flex flex-wrap items-center gap-3 rounded-2xl border px-3 py-2" style={{ borderColor: "rgba(255,216,77,0.16)", background: "rgba(255,216,77,0.05)" }}>
-                <Move size={16} color={UI_GOLD} />
-                <span className="text-xs uppercase tracking-[0.24em]" style={{ color: "rgba(247,239,215,0.68)", fontFamily: '"JetBrains Mono", monospace' }}>Drag to reframe</span>
-                <span className="rounded-full border px-2 py-0.5 text-[10px] uppercase tracking-[0.24em]" style={{ borderColor: "rgba(57,181,110,0.28)", color: UI_GREEN }}>Live</span>
-              </div>
-            )}
-            {photoLoaded && (
-              <div className="mt-3 flex items-center gap-3 rounded-2xl border px-3 py-2" style={{ borderColor: "rgba(255,79,184,0.18)", background: "rgba(255,79,184,0.06)" }}>
-                <ZoomIn size={16} color={UI_PINK} />
-                <input
-                  type="range" min="1" max="2.4" step="0.01" value={zoom}
-                  onChange={(e) => setZoom(parseFloat(e.target.value))}
-                  className="w-full accent-[#FF4FB8]"
-                />
-              </div>
-            )}
-          </section>
-
-          {/* details */}
-          <section className="rounded-[26px] border p-4 sm:p-5" style={{ borderColor: "rgba(255,216,77,0.16)", background: "rgba(8,35,29,0.9)" }}>
-            <div className="text-[11px] uppercase tracking-[0.34em]" style={{ color: UI_GOLD, fontFamily: '"JetBrains Mono", monospace' }}>2 · Your details</div>
-            <div className="mt-2 text-2xl sm:text-3xl font-black tracking-[-0.03em]" style={{ fontFamily: '"Space Grotesk", sans-serif' }}>Choose your identity</div>
-
-            <label className="block mt-4 text-[11px] uppercase tracking-[0.32em]" style={{ color: "rgba(247,239,215,0.6)", fontFamily: '"JetBrains Mono", monospace' }}>Name</label>
-            <input
-              value={name}
-              maxLength={26}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="Your festival badge name"
-              className="mt-1 w-full rounded-[20px] border px-4 py-3 text-base outline-none transition-all"
-              style={{ borderColor: "rgba(255,216,77,0.22)", color: UI_CREAM, background: "rgba(255,255,255,0.03)" }}
-              onFocus={(e) => (e.target.style.borderColor = UI_PINK)}
-              onBlur={(e) => (e.target.style.borderColor = "rgba(255,216,77,0.22)")}
-            />
-
-            <label className="block mt-4 text-[11px] uppercase tracking-[0.32em]" style={{ color: "rgba(247,239,215,0.6)", fontFamily: '"JetBrains Mono", monospace' }}>
-              Stack / role <span className="opacity-50">(up to 3)</span>
-            </label>
-            <div className="mt-3 flex flex-wrap gap-2">
-              {ROLE_OPTIONS.map((r) => {
-                const active = roles.includes(r);
-                return (
-                  <button
-                    key={r}
-                    onClick={() => toggleRole(r)}
-                    className="rounded-full border px-3.5 py-2 text-[11px] font-bold uppercase tracking-[0.18em] transition-all hover:-translate-y-0.5"
-                    style={{
-                      borderColor: active ? (r === "Design" || r === "Product" ? UI_PINK : UI_GOLD) : "rgba(255,216,77,0.18)",
-                      background: active
-                        ? `linear-gradient(135deg, ${r === "Design" || r === "Product" ? UI_PINK : UI_GOLD}, ${r === "Design" || r === "Product" ? UI_GOLD : UI_GREEN})`
-                        : "rgba(255,255,255,0.02)",
-                      color: active ? "#041411" : "rgba(247,239,215,0.82)",
-                      boxShadow: active ? "0 10px 30px rgba(255,79,184,0.16)" : "none",
-                    }}
-                  >
-                    {r}
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="mt-5 flex items-center justify-between gap-3">
-              <label className="text-[11px] uppercase tracking-[0.32em]" style={{ color: "rgba(247,239,215,0.6)", fontFamily: '"JetBrains Mono", monospace' }}>Builder title</label>
-              <button onClick={shuffleTitle} className="inline-flex items-center gap-1 rounded-full border px-3 py-1.5 text-[11px] uppercase tracking-[0.22em] transition-transform hover:-translate-y-0.5" style={{ borderColor: UI_PINK, color: UI_PINK, background: "rgba(255,79,184,0.08)" }}>
-                <Shuffle size={12} /> shuffle vibe
+              <button
+                onClick={() => fileInputRef.current?.click()}
+                className="mt-4 w-full rounded-[22px] border-2 border-dashed px-4 py-8 flex flex-col items-center gap-2 transition-transform hover:-translate-y-0.5"
+                style={{ borderColor: isDragging ? UI_GOLD : "rgba(255,216,77,0.38)", background: "rgba(255,216,77,0.06)" }}
+              >
+                <Upload size={22} color={UI_GOLD} />
+                <span className="text-sm font-semibold tracking-[0.24em] uppercase" style={{ color: UI_CREAM, fontFamily: '"JetBrains Mono", monospace' }}>
+                  Drop your photo
+                </span>
+                <span className="text-[11px] sm:text-xs uppercase tracking-[0.3em]" style={{ color: "rgba(247,239,215,0.62)", fontFamily: '"JetBrains Mono", monospace' }}>JPG · PNG · WEBP · HEIC</span>
               </button>
-            </div>
-            <div className="mt-3 rounded-[20px] border px-4 py-3 text-sm italic" style={{ background: "linear-gradient(135deg, rgba(255,79,184,0.1), rgba(57,181,110,0.08))", borderColor: "rgba(255,216,77,0.16)", color: UI_CREAM, fontFamily: '"Space Grotesk", sans-serif' }}>
-              "{title}"
-            </div>
-          </section>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*,.heic,.heif"
+                className="hidden"
+                onChange={(e) => handleFile(e.target.files?.[0])}
+              />
+              {photoError && (
+                <div className="mt-3 flex items-start gap-2 rounded-2xl p-3 text-xs" style={{ background: "rgba(255,79,184,0.12)", color: UI_PINK }}>
+                  <ImageOff size={16} className="shrink-0 mt-0.5" />
+                  {photoError}
+                </div>
+              )}
+              {photoLoaded && (
+                <div className="mt-4 flex flex-wrap items-center gap-3 rounded-2xl border px-3 py-2" style={{ borderColor: "rgba(255,216,77,0.16)", background: "rgba(255,216,77,0.05)" }}>
+                  <Move size={16} color={UI_GOLD} />
+                  <span className="text-xs uppercase tracking-[0.24em]" style={{ color: "rgba(247,239,215,0.68)", fontFamily: '"JetBrains Mono", monospace' }}>Drag to reframe</span>
+                  <span className="rounded-full border px-2 py-0.5 text-[10px] uppercase tracking-[0.24em]" style={{ borderColor: "rgba(57,181,110,0.28)", color: UI_GREEN }}>Live</span>
+                </div>
+              )}
+              {photoLoaded && (
+                <div className="mt-3 flex items-center gap-3 rounded-2xl border px-3 py-2" style={{ borderColor: "rgba(255,79,184,0.18)", background: "rgba(255,79,184,0.06)" }}>
+                  <ZoomIn size={16} color={UI_PINK} />
+                  <input
+                    type="range" min="1" max="2.4" step="0.01" value={zoom}
+                    onChange={(e) => setZoom(parseFloat(e.target.value))}
+                    className="w-full accent-[#FF4FB8]"
+                  />
+                </div>
+              )}
+            </section>
+
+            {/* details */}
+            <section className="rounded-[26px] border p-4 sm:p-5" style={{ borderColor: "rgba(255,216,77,0.16)", background: "rgba(8,35,29,0.9)" }}>
+              <div className="text-[11px] uppercase tracking-[0.34em]" style={{ color: UI_GOLD, fontFamily: '"JetBrains Mono", monospace' }}>2 · Your details</div>
+              <div className="mt-2 text-2xl sm:text-3xl font-black tracking-[-0.03em]" style={{ fontFamily: '"Space Grotesk", sans-serif' }}>Choose your identity</div>
+
+              <label className="block mt-4 text-[11px] uppercase tracking-[0.32em]" style={{ color: "rgba(247,239,215,0.6)", fontFamily: '"JetBrains Mono", monospace' }}>Name</label>
+              <input
+                value={name}
+                maxLength={26}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Your festival badge name"
+                className="mt-1 w-full rounded-[20px] border px-4 py-3 text-base outline-none transition-all input-name"
+                style={{ borderColor: "rgba(255,216,77,0.22)", color: UI_CREAM, background: "rgba(255,255,255,0.03)" }}
+              />
+
+              <label className="block mt-4 text-[11px] uppercase tracking-[0.32em]" style={{ color: "rgba(247,239,215,0.6)", fontFamily: '"JetBrains Mono", monospace' }}>
+                Stack / role <span className="opacity-50">(up to 3)</span>
+              </label>
+              <div className="mt-3 flex flex-wrap gap-2">
+                {ROLE_OPTIONS.map((r) => {
+                  const active = roles.includes(r);
+                  return (
+                    <button
+                      key={r}
+                      onClick={() => toggleRole(r)}
+                      className={`rounded-full border px-3.5 py-2 text-[11px] font-bold uppercase tracking-[0.18em] transition-all hover:-translate-y-0.5 role-pill-btn ${active ? "active" : ""}`}
+                      style={{
+                        borderColor: active ? (r === "Design" || r === "Product" ? UI_PINK : UI_GOLD) : "rgba(255,216,77,0.18)",
+                        background: active
+                          ? `linear-gradient(135deg, ${r === "Design" || r === "Product" ? UI_PINK : UI_GOLD}, ${r === "Design" || r === "Product" ? UI_GOLD : UI_GREEN})`
+                          : "rgba(255,255,255,0.02)",
+                        color: active ? "#041411" : "rgba(247,239,215,0.82)",
+                        boxShadow: active ? "0 10px 30px rgba(255,79,184,0.16)" : "none",
+                      }}
+                    >
+                      {r}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="mt-5 flex items-center justify-between gap-3">
+                <label className="text-[11px] uppercase tracking-[0.32em]" style={{ color: "rgba(247,239,215,0.6)", fontFamily: '"JetBrains Mono", monospace' }}>Builder title</label>
+                <button onClick={shuffleTitle} className="inline-flex items-center gap-1 rounded-full border px-3 py-1.5 text-[11px] uppercase tracking-[0.22em] transition-transform hover:-translate-y-0.5" style={{ borderColor: UI_PINK, color: UI_PINK, background: "rgba(255,79,184,0.08)" }}>
+                  <Shuffle size={12} /> shuffle vibe
+                </button>
+              </div>
+              <div className="mt-3 rounded-[20px] border px-4 py-3 text-sm italic" style={{ background: "linear-gradient(135deg, rgba(255,79,184,0.1), rgba(57,181,110,0.08))", borderColor: "rgba(255,216,77,0.16)", color: UI_CREAM, fontFamily: '"Space Grotesk", sans-serif' }}>
+                "{title}"
+              </div>
+            </section>
           </div>
         </section>
 
@@ -1331,7 +1507,7 @@ export default function App() {
             ref={cardWrapRef}
             onMouseMove={onCardMouseMove}
             onMouseLeave={onCardMouseLeave}
-            className="relative w-full max-w-[420px] rounded-[34px] border p-3 sm:p-4"
+            className="relative w-full max-w-[420px] rounded-[34px] border p-3 sm:p-4 card-container"
             style={{
               background: "linear-gradient(180deg, rgba(9,37,30,0.92), rgba(5,24,20,0.96))",
               borderColor: "rgba(255,216,77,0.2)",
@@ -1388,7 +1564,7 @@ export default function App() {
             <button
               onClick={handleDownload}
               disabled={!pngUrl}
-              className="flex-1 flex items-center justify-center gap-2 rounded-[18px] py-3.5 text-sm font-black uppercase tracking-[0.18em] transition-transform hover:-translate-y-0.5 active:translate-y-0 disabled:opacity-40"
+              className="flex-1 flex items-center justify-center gap-2 rounded-[18px] py-3.5 text-sm font-black uppercase tracking-[0.18em] transition-transform active:translate-y-0 disabled:opacity-40 btn-transition btn-primary"
               style={{ background: `linear-gradient(135deg, ${UI_GOLD}, #fff089)`, color: "#091612" }}
             >
               <Download size={18} /> Download PNG
@@ -1396,7 +1572,7 @@ export default function App() {
             <button
               onClick={handleShare}
               disabled={!pngUrl}
-              className="flex-1 flex items-center justify-center gap-2 rounded-[18px] border py-3.5 text-sm font-black uppercase tracking-[0.18em] transition-transform hover:-translate-y-0.5 active:translate-y-0 disabled:opacity-40"
+              className="flex-1 flex items-center justify-center gap-2 rounded-[18px] border py-3.5 text-sm font-black uppercase tracking-[0.18em] transition-transform active:translate-y-0 disabled:opacity-40 btn-transition btn-share"
               style={{ background: `linear-gradient(135deg, ${UI_PINK}, ${UI_GREEN})`, color: "#05140f", borderColor: "rgba(255,255,255,0.18)" }}
             >
               <XLogo /> Share to X
