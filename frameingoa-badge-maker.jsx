@@ -1161,15 +1161,15 @@ export default function App() {
       };
 
       if (isMobile) {
-        // Mobile: use the lighter quantized model and CPU.
-        // This avoids the unstable WebGPU path and reduces memory usage.
+        // Mobile: use the standard ISNet model with CPU.
+        // Avoid WebGPU on mobile for better compatibility.
         console.log(
-          "Mobile detected — using isnet_quint8 + CPU background removal."
+          "Mobile detected — using isnet + CPU background removal."
         );
 
         cutoutBlob = await removeBackground(processingFile, {
           ...removalOptions,
-          model: "isnet_quint8",
+          model: "isnet",
           device: "cpu",
         });
       } else {
