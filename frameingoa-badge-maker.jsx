@@ -1220,8 +1220,32 @@ export default function App() {
 
       cutoutRef.current = null;
 
+      const errorDetails = {
+        name: error?.name,
+        message: error?.message,
+        type: error?.type,
+        target: error?.target?.constructor?.name,
+        code: error?.code,
+        stack: error?.stack,
+        raw: String(error),
+        fileType: file?.type,
+        fileSize: file?.size,
+        fileName: file?.name,
+        userAgent: navigator.userAgent,
+      };
+
+      console.error(
+        "FULL BACKGROUND REMOVAL ERROR:",
+        errorDetails,
+        error
+      );
+
       setPhotoError(
-        `Background removal failed: ${error?.message || String(error)}`
+        `Background removal failed: ${
+          error?.message ||
+          error?.type ||
+          "Mobile browser/model error"
+        }`
       );
     } finally {
       bgRemovalProcessingRef.current = false;
