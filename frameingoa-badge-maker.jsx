@@ -1101,16 +1101,18 @@ export default function App() {
 
       // Remove the user's background locally in the browser.
       let cutoutBlob;
-      let gpuError = null;
 
-      // Normalize the uploaded image before sending it to the ONNX model.
-      // Mobile browsers can provide JPEGs with unusual decoding/color profiles.
+      // Mobile browsers can hang on the WebGPU execution path.
+      // Normalize the image first and use a smaller input on mobile.
+      const isMobile =
+        /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+
       let processingFile = file;
 
       try {
         const bitmap = await createImageBitmap(file);
 
-        const maxSize = 1024;
+        const maxSize = isMobile ? 768 : 1024;
         const scale = Math.min(
           1,
           maxSize / Math.max(bitmap.width, bitmap.height)
@@ -1128,25 +1130,25 @@ export default function App() {
 
         processingFile = await new Promise((resolve, reject) => {
           inputCanvas.toBlob(
-            (blob) => blob ? resolve(blob) : reject(new Error("JPEG conversion failed")),
+            (blob) => {
+              if (blob) resolve(blob);
+              else reject(new Error("Image conversion failed"));
+            },
             "image/jpeg",
-            0.9
+            0.88
           );
         });
 
         bitmap.close();
 
         console.log(
-          "Background removal input:",
-          width,
-          "x",
-          height,
+          `Background removal input: ${width}x${height}, ` +
           `${(processingFile.size / 1024 / 1024).toFixed(2)} MB`
         );
-      } catch (decodeError) {
+      } catch (imageError) {
         console.warn(
-          "Image normalization failed; using original file:",
-          decodeError
+          "Image preprocessing failed, using original:",
+          imageError
         );
       }
 
@@ -1159,42 +1161,22 @@ export default function App() {
         },
       };
 
-      try {
-        console.log("Trying GPU background removal...");
+      if (isMobile) {
+        // Do NOT use WebGPU on mobile.
+        console.log("Mobile detected — using CPU background removal.");
+
+        cutoutBlob = await removeBackground(processingFile, {
+          ...removalOptions,
+          device: "cpu",
+        });
+      } else {
+        // Desktop keeps the faster GPU path.
+        console.log("Desktop detected — using GPU background removal.");
 
         cutoutBlob = await removeBackground(processingFile, {
           ...removalOptions,
           device: "gpu",
         });
-
-        console.log("GPU background removal succeeded.");
-      } catch (error) {
-        gpuError = error;
-
-        console.warn(
-          "GPU background removal failed:",
-          error
-        );
-
-        try {
-          console.log("Trying CPU background removal...");
-
-          cutoutBlob = await removeBackground(processingFile, {
-            ...removalOptions,
-            device: "cpu",
-          });
-
-          console.log("CPU background removal succeeded.");
-        } catch (cpuError) {
-          console.error("CPU background removal failed:", cpuError);
-
-          throw new Error(
-            "GPU: " +
-            (gpuError?.message || String(gpuError)) +
-            " | CPU: " +
-            (cpuError?.message || String(cpuError))
-          );
-        }
       }
 
       const cutoutUrl = URL.createObjectURL(cutoutBlob);
