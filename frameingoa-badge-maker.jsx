@@ -1084,7 +1084,7 @@ export default function App() {
 
     const isHeic =
       /heic|heif/i.test(file.type) ||
-      /\\.heic|\\.heif$/i.test(file.name);
+      /\.heic|\.heif$/i.test(file.name);
 
     try {
       // Keep the original image as a fallback.
@@ -1134,9 +1134,7 @@ export default function App() {
       cutoutRef.current = null;
 
       setPhotoError(
-        isHeic
-          ? "This browser can't decode HEIC directly. Export it as JPG or PNG and try again."
-          : "Couldn't remove the photo background. Try a JPG or PNG."
+        `Background removal failed: ${error?.message || String(error)}`
       );
     } finally {
       bgRemovalProcessingRef.current = false;
