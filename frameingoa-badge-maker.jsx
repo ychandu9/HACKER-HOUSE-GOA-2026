@@ -1153,7 +1153,6 @@ export default function App() {
       }
 
       const removalOptions = {
-        model: "isnet",
         output: {
           format: "image/png",
           type: "foreground",
@@ -1162,19 +1161,26 @@ export default function App() {
       };
 
       if (isMobile) {
-        // Do NOT use WebGPU on mobile.
-        console.log("Mobile detected — using CPU background removal.");
+        // Mobile: use the lighter quantized model and CPU.
+        // This avoids the unstable WebGPU path and reduces memory usage.
+        console.log(
+          "Mobile detected — using isnet_quint8 + CPU background removal."
+        );
 
         cutoutBlob = await removeBackground(processingFile, {
           ...removalOptions,
+          model: "isnet_quint8",
           device: "cpu",
         });
       } else {
-        // Desktop keeps the faster GPU path.
-        console.log("Desktop detected — using GPU background removal.");
+        // Desktop: keep the higher-quality ISNet model with GPU acceleration.
+        console.log(
+          "Desktop detected — using isnet + GPU background removal."
+        );
 
         cutoutBlob = await removeBackground(processingFile, {
           ...removalOptions,
+          model: "isnet",
           device: "gpu",
         });
       }
