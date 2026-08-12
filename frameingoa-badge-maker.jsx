@@ -1100,15 +1100,41 @@ export default function App() {
       imgRef.current = img;
 
       // Remove the user's background locally in the browser.
-      const cutoutBlob = await removeBackground(file, {
+      let cutoutBlob;
+
+      const removalOptions = {
         model: "isnet",
-        device: "gpu",
         output: {
           format: "image/png",
           type: "foreground",
           quality: 1,
         },
-      });
+      };
+
+      // Prefer GPU for desktop / capable mobile browsers.
+      // Fall back to CPU when WebGPU/ONNX GPU execution is unavailable.
+      try {
+        console.log("Trying GPU background removal...");
+
+        cutoutBlob = await removeBackground(file, {
+          ...removalOptions,
+          device: "gpu",
+        });
+
+        console.log("GPU background removal succeeded.");
+      } catch (gpuError) {
+        console.warn(
+          "GPU background removal failed. Falling back to CPU:",
+          gpuError
+        );
+
+        cutoutBlob = await removeBackground(file, {
+          ...removalOptions,
+          device: "cpu",
+        });
+
+        console.log("CPU background removal succeeded.");
+      }
 
       const cutoutUrl = URL.createObjectURL(cutoutBlob);
       const cutoutImg = new Image();
