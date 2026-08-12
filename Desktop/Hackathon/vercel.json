@@ -1,0 +1,8 @@
+{
+  "rewrites": [
+    {
+      "source": "/badge/:id",
+      "destination": "/api/badge/:id"
+    }
+  ]
+}
