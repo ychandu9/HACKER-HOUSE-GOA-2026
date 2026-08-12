@@ -1101,6 +1101,54 @@ export default function App() {
 
       // Remove the user's background locally in the browser.
       let cutoutBlob;
+      let gpuError = null;
+
+      // Normalize the uploaded image before sending it to the ONNX model.
+      // Mobile browsers can provide JPEGs with unusual decoding/color profiles.
+      let processingFile = file;
+
+      try {
+        const bitmap = await createImageBitmap(file);
+
+        const maxSize = 1024;
+        const scale = Math.min(
+          1,
+          maxSize / Math.max(bitmap.width, bitmap.height)
+        );
+
+        const width = Math.max(1, Math.round(bitmap.width * scale));
+        const height = Math.max(1, Math.round(bitmap.height * scale));
+
+        const inputCanvas = document.createElement("canvas");
+        inputCanvas.width = width;
+        inputCanvas.height = height;
+
+        const inputCtx = inputCanvas.getContext("2d");
+        inputCtx.drawImage(bitmap, 0, 0, width, height);
+
+        processingFile = await new Promise((resolve, reject) => {
+          inputCanvas.toBlob(
+            (blob) => blob ? resolve(blob) : reject(new Error("JPEG conversion failed")),
+            "image/jpeg",
+            0.9
+          );
+        });
+
+        bitmap.close();
+
+        console.log(
+          "Background removal input:",
+          width,
+          "x",
+          height,
+          `${(processingFile.size / 1024 / 1024).toFixed(2)} MB`
+        );
+      } catch (decodeError) {
+        console.warn(
+          "Image normalization failed; using original file:",
+          decodeError
+        );
+      }
 
       const removalOptions = {
         model: "isnet",
@@ -1111,29 +1159,42 @@ export default function App() {
         },
       };
 
-      // Prefer GPU for desktop / capable mobile browsers.
-      // Fall back to CPU when WebGPU/ONNX GPU execution is unavailable.
       try {
         console.log("Trying GPU background removal...");
 
-        cutoutBlob = await removeBackground(file, {
+        cutoutBlob = await removeBackground(processingFile, {
           ...removalOptions,
           device: "gpu",
         });
 
         console.log("GPU background removal succeeded.");
-      } catch (gpuError) {
+      } catch (error) {
+        gpuError = error;
+
         console.warn(
-          "GPU background removal failed. Falling back to CPU:",
-          gpuError
+          "GPU background removal failed:",
+          error
         );
 
-        cutoutBlob = await removeBackground(file, {
-          ...removalOptions,
-          device: "cpu",
-        });
+        try {
+          console.log("Trying CPU background removal...");
 
-        console.log("CPU background removal succeeded.");
+          cutoutBlob = await removeBackground(processingFile, {
+            ...removalOptions,
+            device: "cpu",
+          });
+
+          console.log("CPU background removal succeeded.");
+        } catch (cpuError) {
+          console.error("CPU background removal failed:", cpuError);
+
+          throw new Error(
+            "GPU: " +
+            (gpuError?.message || String(gpuError)) +
+            " | CPU: " +
+            (cpuError?.message || String(cpuError))
+          );
+        }
       }
 
       const cutoutUrl = URL.createObjectURL(cutoutBlob);
