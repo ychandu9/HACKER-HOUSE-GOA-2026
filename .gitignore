@@ -5,3 +5,7 @@ dist/
 .env
 .env.*
 !.env.example
+
+# Local development backups/tests
+frameingoa-badge-maker.*.jsx
+test-upload.jpg
